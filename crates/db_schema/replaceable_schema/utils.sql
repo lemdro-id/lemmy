@@ -172,7 +172,7 @@ BEGIN
             INNER JOIN post p ON c.post_id = p.id
             INNER JOIN person pe ON c.creator_id = pe.id
         WHERE
-            c.published > ('now'::timestamp - i::interval)
+            c.published > (now()::timestamp - i::interval)
             AND pe.bot_account = FALSE
         UNION
         SELECT
@@ -182,7 +182,7 @@ BEGIN
             post p
             INNER JOIN person pe ON p.creator_id = pe.id
         WHERE
-            p.published > ('now'::timestamp - i::interval)
+            p.published > (now()::timestamp - i::interval)
             AND pe.bot_account = FALSE
         UNION
         SELECT
@@ -193,7 +193,7 @@ BEGIN
             INNER JOIN post p ON pl.post_id = p.id
             INNER JOIN person pe ON pl.person_id = pe.id
         WHERE
-            pl.published > ('now'::timestamp - i::interval)
+            pl.published > (now()::timestamp - i::interval)
             AND pe.bot_account = FALSE
         UNION
         SELECT
@@ -205,7 +205,7 @@ BEGIN
             INNER JOIN post p ON c.post_id = p.id
             INNER JOIN person pe ON cl.person_id = pe.id
         WHERE
-            cl.published > ('now'::timestamp - i::interval)
+            cl.published > (now()::timestamp - i::interval)
             AND pe.bot_account = FALSE) a
 GROUP BY
     community_id;
@@ -229,7 +229,7 @@ BEGIN
             comment c
             INNER JOIN person pe ON c.creator_id = pe.id
         WHERE
-            c.published > ('now'::timestamp - i::interval)
+            c.published > (now()::timestamp - i::interval)
             AND pe.local = TRUE
             AND pe.bot_account = FALSE
         UNION
@@ -239,7 +239,7 @@ BEGIN
             post p
             INNER JOIN person pe ON p.creator_id = pe.id
         WHERE
-            p.published > ('now'::timestamp - i::interval)
+            p.published > (now()::timestamp - i::interval)
             AND pe.local = TRUE
             AND pe.bot_account = FALSE
         UNION
@@ -249,7 +249,7 @@ BEGIN
             post_like pl
             INNER JOIN person pe ON pl.person_id = pe.id
         WHERE
-            pl.published > ('now'::timestamp - i::interval)
+            pl.published > (now()::timestamp - i::interval)
             AND pe.local = TRUE
             AND pe.bot_account = FALSE
         UNION
@@ -259,7 +259,7 @@ BEGIN
             comment_like cl
             INNER JOIN person pe ON cl.person_id = pe.id
         WHERE
-            cl.published > ('now'::timestamp - i::interval)
+            cl.published > (now()::timestamp - i::interval)
             AND pe.local = TRUE
             AND pe.bot_account = FALSE) a;
     RETURN count_;
