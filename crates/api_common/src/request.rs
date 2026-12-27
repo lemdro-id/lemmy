@@ -209,6 +209,18 @@ pub async fn fetch_link_metadata(
     return Box::pin(fetch_link_metadata(&url, context, true)).await;
   }
 
+  // Ignore error pages, bot challenges, and other non-2xx responses so their HTML
+  // (for example Cloudflare's "Just a moment..." title) cannot populate embed_title,
+  // embed_description, or embed_video_url. Callers treat fetch failures as missing
+  // metadata; custom_thumbnail handling is unchanged.
+  if !response.status().is_success() {
+    let status = response.status();
+    info!("Skipping metadata for {url}: HTTP {status}");
+    Err(anyhow::anyhow!(
+      "Cannot fetch link metadata from {url}: HTTP {status}"
+    ))?;
+  }
+
   let mut content_type: Option<Mime> = response
     .headers()
     .get(CONTENT_TYPE)
@@ -752,7 +764,41 @@ mod tests {
   use lemmy_utils::settings::structs::Settings;
   use pretty_assertions::assert_eq;
   use serial_test::serial;
+  use tokio::io::{AsyncReadExt, AsyncWriteExt};
   use url::Url;
+
+  /// Serves a single canned HTTP response on localhost for metadata fetch tests.
+  async fn spawn_metadata_server(
+    status_line: &'static str,
+    extra_headers: &'static str,
+    body: &'static str,
+  ) -> Url {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+      .await
+      .expect("bind metadata test server");
+    let addr = listener.local_addr().expect("metadata test server addr");
+    tokio::spawn(async move {
+      loop {
+        let Ok((mut socket, _)) = listener.accept().await else {
+          break;
+        };
+        tokio::spawn(async move {
+          let mut buf = vec![0u8; 2048];
+          let _ = socket.read(&mut buf).await;
+          let response = format!(
+            "HTTP/1.1 {status_line}\r\nContent-Type: text/html; charset=utf-8\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+          );
+          let _ = socket.write_all(response.as_bytes()).await;
+        });
+      }
+    });
+    Url::parse(&format!("http://{addr}/page")).expect("parse metadata test url")
+  }
+
+  const CLOUDFLARE_CHALLENGE_HTML: &str = "<!DOCTYPE html><html><head><title>Just a moment...</title><meta property='og:title' content='Just a moment...'><meta property='og:description' content='Checking your browser before accessing the site.'><meta property='og:video' content='https://example.com/challenge.mp4'></head><body>challenge</body></html>";
+
+  const SUCCESS_HTML: &str = "<!DOCTYPE html><html><head><title>Example Article</title><meta property='og:title' content='Example Article'><meta property='og:description' content='A normal page'><meta property='og:video' content='https://cdn.example.com/video.mp4'></head><body></body></html>";
 
   // These helped with testing
   #[tokio::test]
@@ -781,6 +827,83 @@ mod tests {
     assert_eq!(
       Some(mime::TEXT_HTML_UTF_8.to_string()),
       sample_res.content_type
+    );
+  }
+
+  #[tokio::test]
+  #[serial]
+  async fn test_link_metadata_success_200() {
+    let context = LemmyContext::init_test_context().await;
+    let url = spawn_metadata_server("200 OK", "", SUCCESS_HTML).await;
+    let metadata = fetch_link_metadata(&url, &context, false)
+      .await
+      .expect("2xx metadata fetch");
+    assert_eq!(
+      Some("Example Article".to_string()),
+      metadata.opengraph_data.title
+    );
+    assert_eq!(
+      Some("A normal page".to_string()),
+      metadata.opengraph_data.description
+    );
+    assert_eq!(
+      Some(
+        Url::parse("https://cdn.example.com/video.mp4")
+          .unwrap()
+          .into()
+      ),
+      metadata.opengraph_data.embed_video_url
+    );
+  }
+
+  #[tokio::test]
+  #[serial]
+  async fn test_link_metadata_ignores_cloudflare_403() {
+    let context = LemmyContext::init_test_context().await;
+    let url = spawn_metadata_server(
+      "403 Forbidden",
+      "cf-mitigated: challenge\r\n",
+      CLOUDFLARE_CHALLENGE_HTML,
+    )
+    .await;
+    let result = fetch_link_metadata(&url, &context, false).await;
+    assert!(
+      result.is_err(),
+      "Cloudflare challenge responses must not populate link metadata"
+    );
+  }
+
+  #[tokio::test]
+  #[serial]
+  async fn test_link_metadata_ignores_404() {
+    let context = LemmyContext::init_test_context().await;
+    let url = spawn_metadata_server(
+      "404 Not Found",
+      "",
+      "<!DOCTYPE html><html><head><title>Not Found</title></head><body></body></html>",
+    )
+    .await;
+    let result = fetch_link_metadata(&url, &context, false).await;
+    assert!(
+      result.is_err(),
+      "HTTP 404 responses must not populate link metadata"
+    );
+  }
+
+  #[tokio::test]
+  #[serial]
+  async fn test_link_metadata_ignores_500() {
+    let context = LemmyContext::init_test_context().await;
+    let url = spawn_metadata_server(
+      "500 Internal Server Error",
+      "",
+      "<!DOCTYPE html><html><head><title>Server Error</title><meta property='og:description' content='failed'></head><body></body></html>",
+    )
+    .await;
+    let result = fetch_link_metadata(&url, &context, false).await;
+    assert!(
+      result.is_err(),
+      "HTTP 500 responses must not populate link metadata"
     );
   }
 
